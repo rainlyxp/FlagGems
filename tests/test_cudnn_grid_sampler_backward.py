@@ -449,8 +449,12 @@ def test_cudnn_grid_sampler_backward_invalid_inputs():
         )
     with pytest.raises(ValueError):
         flag_gems.cudnn_grid_sampler_backward(inp, grid, grad_output[:, :, :3])
-    with pytest.raises(ValueError):
-        flag_gems.cudnn_grid_sampler_backward(inp, grid, grad_output.double())
+    # Backends without fp64 (XPU) silently downcast ``grad_output.double()``
+    # back to float32, so there is no dtype mismatch for the dispatcher to
+    # detect; the mismatch assertion only applies where fp64 exists.
+    if flag_gems.runtime.device.support_fp64:
+        with pytest.raises(ValueError):
+            flag_gems.cudnn_grid_sampler_backward(inp, grid, grad_output.double())
 
 
 @pytest.mark.cudnn_grid_sampler_backward_out
@@ -567,7 +571,14 @@ def test_cudnn_grid_sampler_backward_out_dtype_mismatch(dtype, index):
     inp, grid, grad_output = _make_inputs(
         (N, C, H_in, W_in, H_out, W_out), dtype, (-1.0, 1.0), seed=11
     )
-    mismatched = torch.float32 if dtype != torch.float32 else torch.float64
+    # Backends without fp64 silently downcast every fp64 tensor to float32, so
+    # an fp64 ``out`` would be indistinguishable from the input dtype and the
+    # mismatch could never be detected; use an integer dtype instead so the
+    # mismatched-``out`` path stays exercised on those backends.
+    if flag_gems.runtime.device.support_fp64:
+        mismatched = torch.float32 if dtype != torch.float32 else torch.float64
+    else:
+        mismatched = torch.float32 if dtype != torch.float32 else torch.int32
 
     out0 = torch.empty((N, C, H_in, W_in), dtype=dtype, device=flag_gems.device)
     out1 = torch.empty((N, H_out, W_out, 2), dtype=dtype, device=flag_gems.device)

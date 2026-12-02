@@ -421,6 +421,10 @@ from .cov import cov
 from .cudnn_batch_norm import cudnn_batch_norm  # noqa: F401
 from .cudnn_batch_norm_backward import cudnn_batch_norm_backward  # noqa: F401
 from .cudnn_convolution import cudnn_convolution  # noqa: F401
+from .cudnn_grid_sampler_backward import (  # noqa: F401
+    cudnn_grid_sampler_backward,
+    cudnn_grid_sampler_backward_out,
+)
 from .cummax import cummax
 from .cummaxmin_backward import cummaxmin_backward
 from .cummin import cummin
@@ -912,6 +916,7 @@ from .sinc import sinc, sinc_, special_sinc
 from .sinh import sinh, sinh_  # noqa: F401
 from .slice_backward import slice_backward
 from .slice_scatter import slice_scatter
+from .slow_conv_dilated2d import slow_conv_dilated2d, slow_conv_dilated2d_out  # noqa: F401
 from .smooth_l1_loss import smooth_l1_loss, smooth_l1_loss_backward, smooth_l1_loss_out
 from .soft_margin_loss import soft_margin_loss, soft_margin_loss_out
 from .soft_margin_loss_backward import soft_margin_loss_backward
@@ -2432,3 +2437,33 @@ def _patch_fused_rms_norm_backward_ops_module():
 
 
 _patch_fused_rms_norm_backward_ops_module()
+
+_slow_conv_dilated2d_ops_patched = False
+
+
+def _patch_slow_conv_dilated2d_ops_module():
+    """Route ``flag_gems.ops.slow_conv_dilated2d{,_out}`` to the vendor kernels.
+
+    ``SpecOpRegistrar`` only swaps the top-level ``flag_gems.<name>``, but
+    ``tests/test_slow_conv_dilated2d.py`` and ``benchmark/test_slow_conv_dilated2d.py``
+    (KernelGen-generated) call the ops submodule directly
+    (``flag_gems.ops.slow_conv_dilated2d_out`` / ``flag_gems.ops.slow_conv_dilated2d``),
+    so without this explicit patch the vendor kernels would never be exercised
+    (the generic kernels crash with an illegal memory access on bf16 and
+    benchmark ~0.03x on XPU).  Same rationale as
+    ``_patch_upsample_lanczos2d_aa_ops_module``; the ``setattr`` is
+    process-global and idempotent.
+    """
+    global _slow_conv_dilated2d_ops_patched
+    if _slow_conv_dilated2d_ops_patched:
+        return
+    _slow_conv_dilated2d_ops_patched = True
+
+    import flag_gems
+
+    if getattr(flag_gems, "ops", None) is not None:
+        setattr(flag_gems.ops, "slow_conv_dilated2d", slow_conv_dilated2d)
+        setattr(flag_gems.ops, "slow_conv_dilated2d_out", slow_conv_dilated2d_out)
+
+
+_patch_slow_conv_dilated2d_ops_module()
