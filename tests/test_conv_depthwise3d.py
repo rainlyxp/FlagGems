@@ -18,6 +18,12 @@ SHAPE_DEPTHWISE = [
 # module there rather than comparing against a different operator.
 ATEN_REFERENCE_UNSUPPORTED = flag_gems.vendor_name == "enflame"
 
+# aten::conv_depthwise3d is also unimplemented on the Kunlunxin XPU torch
+# build, so the device reference raises NotImplementedError for every case.
+# F.conv3d with groups=in_c is the mathematically equivalent depthwise oracle
+# and is evaluated on the CPU instead.
+IS_KUNLUNXIN = flag_gems.vendor_name == "kunlunxin"
+
 
 @pytest.mark.skipif(
     ATEN_REFERENCE_UNSUPPORTED,
@@ -45,15 +51,29 @@ def test_conv_depthwise3d(
     # aten::conv_depthwise3d has no CPU implementation, so the reference has to
     # run on the device even under --ref cpu; gems_assert_close moves both
     # tensors to the CPU before comparing.
-    ref_out = torch.ops.aten.conv_depthwise3d(
-        inp,
-        weight,
-        kernel,
-        bias_tensor,
-        stride,
-        padding,
-        dilation,
-    )
+    if IS_KUNLUNXIN:
+        # aten::conv_depthwise3d is also unimplemented on the XPU torch build
+        # (NotImplementedError on every case); F.conv3d with groups=in_c is the
+        # mathematically equivalent depthwise oracle and runs on the CPU.
+        ref_out = torch.nn.functional.conv3d(
+            inp.cpu(),
+            weight.cpu(),
+            bias_tensor.cpu() if bias_tensor is not None else None,
+            stride,
+            padding,
+            dilation,
+            groups=shape_input[1],
+        )
+    else:
+        ref_out = torch.ops.aten.conv_depthwise3d(
+            inp,
+            weight,
+            kernel,
+            bias_tensor,
+            stride,
+            padding,
+            dilation,
+        )
 
     res_out = flag_gems.conv_depthwise3d(
         inp, weight, kernel, bias_tensor, stride, padding, dilation

@@ -244,10 +244,12 @@ try:
             ),
         )
 
+    # Only fp32 raw is numerically sound on this platform: the fp16/bf16
+    # payloads corrupt the reduction (measured up to 1e9 abs diff on P800,
+    # direct and flat launch alike), so those dtypes fall through to the
+    # verified Triton fused/multi-stage kernels below.
     _BN_RAW_KERNELS = {
         torch.float32: _bn_bwd_raw_kernel_f32,
-        torch.float16: _bn_bwd_raw_kernel_f16,
-        torch.bfloat16: _bn_bwd_raw_kernel_bf16,
     }
     _HAS_BN_RAW = True
 except Exception:  # pragma: no cover - environment without tle.raw
@@ -1496,11 +1498,15 @@ def batch_norm_backward(
     else:
         input_grad = None
     if output_mask[1]:
-        weight_grad = torch.empty((feat_dim,), dtype=input.dtype, device=input.device)
+        # Weight/bias gradients use the parameter dtype (fp32 for fp16 input),
+        # matching the ATen cudnn/native batch-norm backward contract.
+        param_dtype = weight.dtype if weight is not None else input.dtype
+        weight_grad = torch.empty((feat_dim,), dtype=param_dtype, device=input.device)
     else:
         weight_grad = None
     if output_mask[2]:
-        bias_grad = torch.empty((feat_dim,), dtype=input.dtype, device=input.device)
+        param_dtype = weight.dtype if weight is not None else input.dtype
+        bias_grad = torch.empty((feat_dim,), dtype=param_dtype, device=input.device)
     else:
         bias_grad = None
 
