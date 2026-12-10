@@ -555,29 +555,12 @@ def gru_cell(input, hx, w_ih, w_hh, b_ih=None, b_hh=None):
     block_k = max(_MIN_BLOCK_K, _block(max(input_size, hidden_size), 128))
     grid = (triton.cdiv(batch, block_b), triton.cdiv(hidden_size, block_h))
 
-    # fp16 keeps the proven three-kernel split: every fused form of this cell
-    # is either numerically wrong (six and three accumulator variants) or
-    # triggers a device kernel exception on this toolchain.  bf16 runs the
-    # fused form only through the upcast variant (fp32 dots), which is
-    # numerically correct and exception-free for it.
-    if input.dtype == torch.float16:
-        _launch_legacy(
-            input,
-            hx,
-            w_ih,
-            w_hh,
-            b_ih,
-            b_hh,
-            out,
-            batch,
-            input_size,
-            hidden_size,
-        )
-        return out
-
+    # fp16 and bf16 both run the fused form through the upcast variant (fp32
+    # dots), which is numerically correct and exception-free for them; the
+    # legacy three-kernel split remains only as the per-shape fallback below.
     fused_kernel = (
         _gru_cell_fused_half_kernel
-        if input.dtype == torch.bfloat16
+        if input.dtype in (torch.float16, torch.bfloat16)
         else _gru_cell_fused_kernel
     )
     fallback_key = (input.dtype, batch, input_size, hidden_size)
